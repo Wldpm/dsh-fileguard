@@ -9,6 +9,11 @@ node_modules/
 
 # 交接文档：写给接手维护的 Agent，含本机路径，不随仓库发布
 HANDOFF.md
+SESSION-HANDOFF*.md
+
+# 本机记忆、权限恢复资料与维护临时脚本
+.dsh-meow/
+.tmp-*
 
 # 配置与状态的备份文件
 *.bak

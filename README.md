@@ -15,9 +15,9 @@
 
 | 组件 | 版本 | 说明 |
 |---|---|---|
-| DSH 桌面版（`dsh-desktop`） | `0.2.1-rc.3` | 内置 Node `24.21.0`、Python `3.12.14`；插件跑在这套运行时里 |
+| DSH 桌面版（`dsh-desktop`） | `0.2.2-rc.5` | 内置 Node `24.21.0`、Python `3.12.14`；插件跑在这套运行时里 |
 | `dsh-ops` | `0.4.4` | `ops_*` 的工具名和参数结构按这个版本核对过 |
-| 本插件 | `0.2.9` | |
+| 本插件 | `0.2.10` | |
 
 DSH 或 dsh-ops 升级后，如果 `ops_*` 工具改名或改参数，请对照新版 `dsh-ops/lib/capabilities/registry.js` 更新 `OPS_DELETE_TOOLS` / `OPS_WRITE_TOOLS` / `OPS_BATCH_TOOL`。名字里带 `remove/write/copy/move/batch` 的未知 ops 工具已经兜底拦了，完全不相干的名字则兜不住。
 
@@ -25,14 +25,14 @@ DSH 或 dsh-ops 升级后，如果 `ops_*` 工具改名或改参数，请对照�
 
 ## 一条一条说清楚
 
-### 硬限制：这四类永远不放行
+### 普通模式下的硬限制
 
 | 类别 | 说明 |
 |---|---|
 | **盘根的删除** | `C:\` `D:\` `E:\`、插上来的 U 盘盘根……任何盘的根目录。删它等于清空整块盘。**只在删除时生效**——往盘根里复制文件、列举盘根都不拦。 |
 | **系统目录里的删除** | `C:\Windows`、`Program Files`、`ProgramData`、`$Recycle.Bin`、`Recovery` 等。**所有档位、任何模式（含开发者模式）都硬拦。** |
 | **带通配符的删除 / 写入** | `Remove-Item *.log` 这类。命中范围在动手前没法逐项核对。**只读操作不受限**，`Get-ChildItem *.txt` 照常。 |
-| **改插件自己的配置** | 两样都拦：**配置项的值**（开发者模式、档位、开关、免审窗口）只能由你在设置页或斜杠命令里改；**配置文件本身**（profile 的 `cordis.patch.yml`、本插件的 `package.json`）模型写入会被拦。**读不受限**，它照样能看。 |
+| **改插件自己的配置** | 精确保护本插件目录的 `dsh-fileguard.patch.yml`、旧名 `cordis.patch.yml`、`package.json`，以及当前 profile/home 的 `cordis.patch.yml`；只拦写，读放行。其他插件的同名文件不受此自保护限制。**开发者模式允许维护这些文件**，但盘根删除和系统目录仍受限。 |
 
 在「动文件」这件事上，原生工具、`pwsh` / `bash` 命令和 dsh-ops 插件注册的 `ops_*` 工具一视同仁：`ops_remove` 和 `Remove-Item` 撞的是同一套规则，`ops_read_files` 想读 `state/` 一样会被拦死。
 
@@ -101,9 +101,9 @@ DSH 或 dsh-ops 升级后，如果 `ops_*` 工具改名或改参数，请对照�
 | `tokens.json` | 待放行的 token 及它授权的目标 |
 | `ai-created.json` | 旁路台账 |
 
-**守卫对这个目录的任何访问都拦死，读取也算。** 不管哪一档、用哪个工具，全部拒绝。理由：这套守卫的全部权威都在这两个文件里，模型能看一眼就等于没有守卫。
+**未开启开发者模式时，守卫对这个目录的任何访问都拦死，读取也算。** 不管哪一档、用哪个工具，全部拒绝。理由：这套守卫的全部权威都在这两个文件里，模型能看一眼就等于没有守卫。
 
-档位、窗口、开关**不在** `state/` 里——它们存在插件配置（profile 的 `cordis.patch.yml` 那一层），所以设置页能改。那份**配置文件本身同样受保护**：模型想用 `Set-Content` / `edit` 直接改 `cordis.patch.yml` 或本插件的 `package.json`，一样会被拦下（读不拦）。两条路都堵死，它能动的只有聊天框里的命令——而命令改的值，最终还是你点的。
+档位、窗口、开关保存在当前 profile 的插件配置中。配置自保护按实际路径比较，包含本插件的新旧补丁、清单和当前 profile/home patch。其他插件目录中的同名文件允许编辑；开启开发者模式后可以维护这些受保护文件。
 
 **你自己怎么改**：守卫拦的是模型，不拦你。设置页点一下最省事；直接编辑配置文件、或者用 `/guard-*` 命令也行。
 
@@ -123,97 +123,21 @@ DSH 或 dsh-ops 升级后，如果 `ops_*` 工具改名或改参数，请对照�
 
 ## 安装
 
-**前提**：插件目录必须能解析到 `@deepseek-ai/schemastery`（宿主提供的依赖）。用 `link:` 装进 profile 时，如果插件不在 profile 的 `node_modules` 搜索路径下，就要手动补一个 junction，见下面的「依赖坑」。
+1. 下载或克隆本仓库，在 DSH 的**插件 → 添加插件**中选择本地插件目录；也可安装发布的包。
+2. 安装器读取 `package.json` 的 `dsh.bundle.patch`，自动找到 `./dsh-fileguard.patch.yml` 并处理依赖，无需用户改名、手改 profile 或手工添加 `- insert:`。
+3. 更新已安装版本后，按插件管理器的结果重启 DSH；不要把“文件已更新”当成“新代码已加载”。
 
-### 方式一：从本地目录装（最稳）
+### 验证与排错
 
-```powershell
-dsh plugin --profile <profile名> add <本仓库绝对路径>
-```
+设置页应出现「文件守卫」。检查插件管理器的启用状态，并查看日志中的 `apply;` 和 `commands:`。配置变更后应实际验证效果，不能仅凭提示成功判断。
 
-### 方式二：手动挂载
+当前 Loader 显示 `include:dsh-fileguard` 属正常情况，本地 patch id 仍是 `dsh-fileguard`；不能仅凭 `include:` 前缀断定配置不可写。若出现 `CONFIG-WRITE-FAIL`，检查真实错误及重复 id/配置覆盖。只有手工维护的旧 `link:` 安装需要另查依赖解析；推荐重新通过插件管理器安装。
 
-1. 把仓库放到任意位置，比如 `~/.dsh/plugins/dsh-fileguard`。
-2. 在目标 profile 的 `package.json` 里加两处：
+### 让 Agent 帮你装
 
-   ```jsonc
-   {
-     "dependencies": {
-       "dsh-fileguard": "link:<仓库绝对路径>"
-     },
-     "dsh": {
-       "profile": {
-         "bundles": [ ..., "dsh-fileguard" ]      // ← 必须登记，否则不会加载
-       }
-     }
-   }
-   ```
+> 请通过插件管理工具安装这个本地插件目录，读取并报告 application/warnings，保留已有用户配置；需要重启时明确告诉我。安装后检查设置入口和 /guard-* 命令。不要手工重写 profile。
 
-3. 在 profile 目录跑 `pnpm install`。
-4. 重启 DSH。
-
-### 依赖坑（必读）
-
-如果插件目录下没有 `node_modules/@deepseek-ai`，模块加载阶段就会报：
-
-```
-ERR_MODULE_NOT_FOUND: Cannot find package '@deepseek-ai/schemastery'
-```
-
-`link:` 只解决「包能不能被找到」，包内部的 import 会按真实路径往上找 `node_modules`。补一个 junction 即可：
-
-```powershell
-New-Item -ItemType Junction `
-  -Path "<插件目录>\node_modules\@deepseek-ai" `
-  -Target "<profile目录>\node_modules\@deepseek-ai"
-```
-
-### 挂载方式：用 bundles，不要用 `- insert:`
-
-在 profile 的 `cordis.patch.yml` 里用 `- insert:` 硬塞插件会让 loader 把它记成 `include:dsh-fileguard`，这种 entry **`configEditor` 一律拒绝写入**，设置页和斜杠命令都会报 `Configuration for "dsh-fileguard" is overridden by a home patch`。
-
-正确做法就是把包名登记进 `dsh.profile.bundles`（见上面方式二第 2 步），`cordis.patch.yml` 里最多留一个开关：
-
-```yaml
-- id: dsh-fileguard
-  disabled: false
-```
-
-### 验证装好了没
-
-重启后看日志（默认 `%TEMP%\dsh-fileguard.log`），应该有两行：
-
-```
-apply; tools=object enabled=true policy=default
-commands: /guard-low /guard-default /guard-high /guard-readonly /guard-temp /guard-gettoken /guard-cleantoken /guard-dev
-```
-
-只有第一行 = 插件加载了但命令没注册（`commands` 服务晚于 20 秒就绪）；两行都没有 = 插件没加载。
-
-设置页左侧应该出现「**文件守卫**」一栏。
-
----
-
-## 让 Agent 帮你装
-
-把下面这段直接发给 Agent：
-
-> 帮我装 dsh-fileguard 插件：
-> 1. 把仓库放到 `~/.dsh/plugins/dsh-fileguard`。
-> 2. 在 profile 的 `package.json` 里加 `"dsh-fileguard": "link:<路径>"` 到 dependencies，并把 `"dsh-fileguard"` 加进 `dsh.profile.bundles` 末尾。
-> 3. 如果插件目录下没有 `node_modules/@deepseek-ai`，建一个 junction 指向 profile 的同一个目录。
-> 4. 在 profile 目录跑 `pnpm install`。
-> 5. 不要用 `cordis.patch.yml` 的 `- insert:` 挂载，那会让配置写不进去。
-> 6. 让我重启 DSH，然后检查日志里有没有 `apply;` 和 `commands:` 两行。
->
-> **装完请告诉我：**
-> - 设置页左侧多了一栏「文件守卫」，里面能改开关、档位、临时文件免审窗口、提示词重置、开发者模式。
-> - 平时命令被拦时，我要在聊天框打 `/guard-gettoken` 拿 token 给它。
-> - 档位可以用 `/guard-low` `/guard-default` `/guard-high` `/guard-readonly` 随时切，也可以直接点设置页。
-> - 调试时可以 `/guard-dev on` 临时放开（盘根和系统目录仍然拦着），用完记得 `/guard-dev off`。
-> - 这是软约束，不是安全边界，别指望它挡住执意要删东西的模型。
-
----
+调试时由用户执行 `/guard-dev on`，用完执行 `/guard-dev off`。普通开关关闭仍保留状态与配置自保护；要彻底卸载或停用插件，使用插件管理器。
 
 ## 配置项
 
@@ -221,7 +145,7 @@ commands: /guard-low /guard-default /guard-high /guard-readonly /guard-temp /gua
 
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
-| `enabled` | boolean | `true` | 总开关。关掉后所有命令直接放行，等于没装 |
+| `enabled` | boolean | `true` | 普通守卫开关。关闭后普通操作放行，state/ 与配置自保护仍保留 |
 | `policy` | string | `"default"` | 守卫强度：`low` / `default` / `high` / `readonly` |
 | `tempHours` | number | `8` | 台账免审窗口（小时）：普通文件过期就不再免审，临时文件名不看它。`0` = 关掉窗口，上限 720 |
 | `hintResetAt` | number | `0` | 提示词初始化：改成新时间戳后，「只出现一次」的说明会重新出现 |
@@ -265,9 +189,9 @@ C:\Recovery  C:\Boot  C:\PerfLogs
 **判定顺序**（`check()`）：
 
 ```
-enabled=false        → 放行
-devMode=true         → 只放行普通操作，仍先查盘根/系统目录
-state/ 或配置文件    → 拦死（写入类工具才查配置文件，读放行）
+devMode=true         → 放行普通操作与自保护文件，仍先查盘根/系统目录
+state/ 或配置文件    → 自保护（配置只拦写，读放行）
+enabled=false        → 放行普通操作
 ops_* 变更工具       → dryRun 放行；否则进入下面同一套判定
 非 shell 工具        → 放行（只有 write/edit 这类会写盘的工具顺手记台账，read/grep 不记）
 抽通配符             → 拦死
@@ -297,9 +221,9 @@ high 档              → 删除和写入都拦
 
 **状态目录保护**：路径匹配三层——绝对路径整串、`dsh-fileguard/state` 片段（挡未归一化的相对路径）、`glob` 的 `pattern`。原生工具、shell 命令、ops 工具走的是同一份路径抽取。
 
-**配置文件保护**（`touchesConfigFile()`）：只对写入类调用生效（shell 工具，或 `write` / `edit` / `str_replace_editor` / `apply_patch` / `multi_edit`），读放行。命中条件——命令或目标路径里出现 `cordis.patch.yml`；或同时出现 `package.json` 与 `dsh-fileguard`（不能拦所有 `package.json`，那样正常开发没法干活）。
+**配置文件保护**（`touchesConfigFile()`）：写入或删除时比较具体配置路径，不再对整个命令做文件名包含匹配。相对路径按 workdir/首条 cd 解析，支持 MSYS、Windows 大小写和 junction；不会扫描文档正文。profile/home 路径来自 `DSH_PROFILE_DIR` / `DSH_HOME`，缺失时不猜测。复杂动态脚本仍是软约束边界。
 
-**配置写入**：命令 handler 必须同步返回，而 `configEditor.edit` 是 async，所以 fire-and-forget，改完由 loader 重载插件生效（通常一两秒）。
+**配置写入**：通过 `ctx.fiber.entry` 定位自身，并用 `configEditor.edit` 保存；volatile 字段原位更新，所有判断每次调用 `.get()` 读取当前值。保留旧版普通值兼容，不能把“保存完成”当成“重新 apply”。
 
 **前端**：`lib/client.js` 走 ModuleLoader 包装，`require('react')` 外部化（宿主单例，打进 bundle 会双 React 崩 slots），通过 `ctx.slots.inject('settings.section', ...)` 注册 `id: 'dsh-fileguard'` / `order: 45` / `label: '文件守卫'`，读写走 `configForms.get('dsh-fileguard')` 拿到的 scope。
 
@@ -323,22 +247,22 @@ And even after full-permission mode is on, this plugin can force the model to fi
 
 | Component | Version | Notes |
 |---|---|---|
-| DSH desktop (`dsh-desktop`) | `0.2.1-rc.3` | Bundles Node `24.21.0` and Python `3.12.14`; the plugin runs inside this runtime |
+| DSH desktop (`dsh-desktop`) | `0.2.2-rc.5` | Bundles Node `24.21.0` and Python `3.12.14`; the plugin runs inside this runtime |
 | `dsh-ops` | `0.4.4` | `ops_*` tool names and argument shapes were verified against this version |
-| This plugin | `0.2.9` | |
+| This plugin | `0.2.10` | |
 
 After upgrading DSH or dsh-ops, if the `ops_*` tools are renamed or their arguments change, update `OPS_DELETE_TOOLS` / `OPS_WRITE_TOOLS` / `OPS_BATCH_TOOL` against the new `dsh-ops/lib/capabilities/registry.js`. Unknown ops tools whose names contain `remove/write/copy/move/batch` are already covered by the fallback; completely unrelated names are not.
 
 ## One by one, in plain terms
 
-### Hard limits: these four are never allowed
+### Hard limits in normal mode
 
 | Category | Description |
 |---|---|
 | **Deleting a drive root** | `C:\` `D:\` `E:\`, the root of a plugged-in USB drive... the root directory of any drive. Deleting it means wiping the whole disk. **Applies to deletion only** — copying files into a drive root or listing it is not blocked. |
 | **Deleting inside system directories** | `C:\Windows`, `Program Files`, `ProgramData`, `$Recycle.Bin`, `Recovery`, etc. **Hard-blocked in every tier and every mode, including developer mode.** |
 | **Deletion / writing with wildcards** | Things like `Remove-Item *.log`. The affected set can't be checked item by item before it runs. **Read-only operations are unrestricted** — `Get-ChildItem *.txt` works as usual. |
-| **Changing the plugin's own configuration** | Both are blocked: **config values** (developer mode, tier, switches, exemption window) can only be changed by you in the settings page or via slash commands; **the config files themselves** (the profile's `cordis.patch.yml`, this plugin's `package.json`) can't be written by the model. **Reads are unrestricted** — it can still look. |
+| **Changing the plugin’s own configuration** | Protects exact paths: this plugin’s `dsh-fileguard.patch.yml`, legacy `cordis.patch.yml`, `package.json`, and the active profile/home `cordis.patch.yml`. Writes are blocked; reads pass. Other plugins’ same-named files are unaffected. **Developer mode permits maintenance of these files**, while drive-root deletion and system-directory protection remain. |
 
 For anything that "touches files", native tools, `pwsh` / `bash` commands and the `ops_*` tools registered by the dsh-ops plugin are all treated the same: `ops_remove` hits exactly the same rules as `Remove-Item`, and `ops_read_files` trying to read `state/` is blocked just the same.
 
@@ -407,9 +331,9 @@ The plugin keeps what must stay secret in `state/` under the plugin directory:
 | `tokens.json` | Pending approval tokens and the targets they authorize |
 | `ai-created.json` | The bypass ledger |
 
-**Any access to this directory is hard-blocked by the guard, reads included.** Whatever the tier and whatever the tool, all are refused. The reason: all of this guard's authority lives in these two files; if the model could glance at them, there would be no guard at all.
+**Unless developer mode is enabled, any access to this directory is hard-blocked, reads included.** Whatever the tier and whatever the tool, all are refused. The reason: all of this guard's authority lives in these two files; if the model could glance at them, there would be no guard at all.
 
-Tier, window, and switches are **not** in `state/` — they live in the plugin config (the profile's `cordis.patch.yml` layer), which is why the settings page can change them. That **config file itself is protected too**: if the model tries to modify `cordis.patch.yml` or this plugin's `package.json` directly with `Set-Content` / `edit`, it is likewise blocked (reads are not blocked). Both routes are sealed; the only thing it can move is commands in the chat box — and the values those commands change are ultimately clicked by you.
+Tier, window and switches live in the active profile’s plugin configuration. Exact-path self-protection covers this plugin’s new and legacy patch, manifest, and the active profile/home patch. Same-named files in other plugins are editable. Developer mode permits maintenance of the protected files.
 
 **How you change it yourself**: the guard blocks the model, not you. A click in the settings page is the easiest; editing the config file directly or using `/guard-*` commands also works.
 
@@ -427,93 +351,21 @@ What it can do is raise the bar so you have time to hit the brakes; real physica
 
 ## Installation
 
-**Prerequisite**: the plugin directory must be able to resolve `@deepseek-ai/schemastery` (a dependency provided by the host). When installing into a profile with `link:`, if the plugin isn't under the profile's `node_modules` search path, you must add a junction manually — see "Dependency pitfall" below.
+1. Download or clone this repository, then select its local directory in DSH **Plugins → Add plugin**, or install the published package.
+2. The installer reads `dsh.bundle.patch` from `package.json`, finds `./dsh-fileguard.patch.yml` and handles dependencies. No manual renaming, profile edits or extra `- insert:` rows are needed.
+3. When upgrading an installed package, follow the manager’s restart result. Updated files do not prove the running process loaded the new code.
 
-### Option 1: install from a local directory (most reliable)
+### Verification and troubleshooting
 
-```powershell
-dsh plugin --profile <profile-name> add <absolute path to this repo>
-```
+Check the File Guard settings section, the manager’s enabled state, and the `apply;` / `commands:` log entries. Verify actual behavior after changing a setting.
 
-### Option 2: mount manually
+With the current Loader, `include:dsh-fileguard` is a normal full entry id; its local patch id is still `dsh-fileguard`. The prefix alone does not mean configuration is unwritable. For `CONFIG-WRITE-FAIL`, check the actual error, duplicate ids and overrides. Only legacy hand-maintained `link:` installs require separate dependency-resolution checks; prefer reinstalling through the manager.
 
-1. Put the repo anywhere, e.g. `~/.dsh/plugins/dsh-fileguard`.
-2. Add two things to the target profile's `package.json`:
+### Let an agent install it
 
-   ```jsonc
-   {
-     "dependencies": {
-       "dsh-fileguard": "link:<absolute path to repo>"
-     },
-     "dsh": {
-       "profile": {
-         "bundles": [ ..., "dsh-fileguard" ]      // ← must be registered, otherwise it won't load
-       }
-     }
-   }
-   ```
+> Install this local plugin directory through the plugin manager, report application/warnings, preserve my existing settings, and state whether a restart is required. Verify the settings entry and /guard-* commands. Do not rewrite the profile manually.
 
-3. Run `pnpm install` in the profile directory.
-4. Restart DSH.
-
-### Dependency pitfall (must read)
-
-If there is no `node_modules/@deepseek-ai` under the plugin directory, module loading reports:
-
-```
-ERR_MODULE_NOT_FOUND: Cannot find package '@deepseek-ai/schemastery'
-```
-
-`link:` only solves "can the package be found"; imports inside the package walk up from the real path to find `node_modules`. Add a junction:
-
-```powershell
-New-Item -ItemType Junction `
-  -Path "<plugin dir>\node_modules\@deepseek-ai" `
-  -Target "<profile dir>\node_modules\@deepseek-ai"
-```
-
-### How to mount: use bundles, not `- insert:`
-
-Forcing the plugin into the profile's `cordis.patch.yml` with `- insert:` makes the loader record it as `include:dsh-fileguard`; **`configEditor` refuses to write to such an entry**, and both the settings page and slash commands report `Configuration for "dsh-fileguard" is overridden by a home patch`.
-
-The right way is to register the package name in `dsh.profile.bundles` (see option 2, step 2 above); leave at most a switch in `cordis.patch.yml`:
-
-```yaml
-- id: dsh-fileguard
-  disabled: false
-```
-
-### Verify the installation
-
-After restarting, check the log (default `%TEMP%\dsh-fileguard.log`); there should be two lines:
-
-```
-apply; tools=object enabled=true policy=default
-commands: /guard-low /guard-default /guard-high /guard-readonly /guard-temp /guard-gettoken /guard-cleantoken /guard-dev
-```
-
-Only the first line = the plugin loaded but commands weren't registered (the `commands` service became ready after 20 seconds); neither line = the plugin didn't load.
-
-A "**File Guard**" entry should appear on the left side of the settings page.
-
-## Let an agent install it for you
-
-Send the following straight to the agent:
-
-> Install the dsh-fileguard plugin for me:
-> 1. Put the repo at `~/.dsh/plugins/dsh-fileguard`.
-> 2. In the profile's `package.json`, add `"dsh-fileguard": "link:<path>"` to dependencies, and append `"dsh-fileguard"` to the end of `dsh.profile.bundles`.
-> 3. If there is no `node_modules/@deepseek-ai` under the plugin directory, create a junction pointing to the same directory in the profile.
-> 4. Run `pnpm install` in the profile directory.
-> 5. Don't mount it via `cordis.patch.yml`'s `- insert:`; that would make the config unwritable.
-> 6. Let me restart DSH, then check whether the log has the two lines `apply;` and `commands:`.
->
-> **When done, tell me:**
-> - The settings page has a new "File Guard" section on the left, where I can change the switches, tier, temporary-file exemption window, prompt reset, and developer mode.
-> - When a command is blocked normally, I need to type `/guard-gettoken` in the chat box to get a token for it.
-> - The tier can be switched anytime with `/guard-low` `/guard-default` `/guard-high` `/guard-readonly`, or directly from the settings page.
-> - For debugging I can temporarily loosen it with `/guard-dev on` (drive roots and system directories are still blocked); remember to `/guard-dev off` afterwards.
-> - This is a soft constraint, not a security boundary; don't expect it to stop a model determined to delete something.
+For maintenance, the user runs `/guard-dev on`, then `/guard-dev off` afterwards. Turning the ordinary switch off retains state/config self-protection; use the plugin manager to fully disable or remove the plugin.
 
 ## Configuration fields
 
@@ -521,7 +373,7 @@ All can be changed in **Settings → File Guard**, or written into the profile's
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `enabled` | boolean | `true` | Master switch. When off, all commands pass directly — as if not installed |
+| `enabled` | boolean | `true` | Ordinary guard switch. When off, ordinary operations pass; state/config self-protection remains |
 | `policy` | string | `"default"` | Guard strength: `low` / `default` / `high` / `readonly` |
 | `tempHours` | number | `8` | Ledger exemption window (hours): ordinary files drop out after it, temporary names ignore it. `0` = turn the window off; max 720 |
 | `hintResetAt` | number | `0` | Prompt initialization: change to a new timestamp and the "show once" explanation appears again |
@@ -563,9 +415,9 @@ Drive roots are not in this list — they're determined separately by a regex, a
 **Decision order** (`check()`):
 
 ```
-enabled=false → allow
-devMode=true  → allow ordinary operations only, still check drive roots / system dirs first
-state/ or config file → hard block (config files only for write-type tools; reads allowed)
+devMode=true → allow ordinary operations and self-protected files; still check drive roots / system dirs
+state/ or config file → self-protection (config writes blocked; reads allowed)
+enabled=false → allow ordinary operations
 ops_* mutation tool → allow dryRun; otherwise fall through to the same checks below
 non-shell tool → allow (only writing tools such as `write`/`edit` are recorded in the ledger; `read`/`grep` are not)
 wildcard detected → hard block
@@ -595,9 +447,9 @@ otherwise → ledger exemption (within the window, or the name looks temporary) 
 
 **State directory protection**: path matching at three levels — the whole absolute path, the `dsh-fileguard/state` segment (catching unnormalized relative paths), and the `glob` `pattern`. Native tools, shell commands and ops tools all go through the same path extraction.
 
-**Config file protection** (`touchesConfigFile()`): applies only to write-type calls (shell tools, or `write` / `edit` / `str_replace_editor` / `apply_patch` / `multi_edit`); reads pass. Match condition — `cordis.patch.yml` appears in the command or target path; or both `package.json` and `dsh-fileguard` appear (blocking every `package.json` would make normal development impossible).
+**Config file protection** (`touchesConfigFile()`): mutations compare concrete file paths rather than matching a filename anywhere in the command. Relative paths use workdir/the first cd, with MSYS, Windows case and junction support; document contents are not scanned. Profile/home paths come from `DSH_PROFILE_DIR` / `DSH_HOME` and are not guessed when absent. Dynamic scripts remain a soft-constraint limitation.
 
-**Config writes**: command handlers must return synchronously while `configEditor.edit` is async, so it's fire-and-forget; after the change the loader reloads the plugin (usually a second or two).
+**Config writes**: locate the owning `ctx.fiber.entry` and persist with `configEditor.edit`. Volatile fields update in place; every decision reads their current `.get()` value, while older plain values remain supported. Saving does not imply a fresh apply.
 
 **Frontend**: `lib/client.js` is wrapped by ModuleLoader, `require('react')` is externalized (host singleton; bundling it in causes double React and crashes slots), registers `id: 'dsh-fileguard'` / `order: 45` / `label: '文件守卫'` via `ctx.slots.inject('settings.section', ...)`, and reads/writes through the scope obtained from `configForms.get('dsh-fileguard')`.
 
@@ -621,22 +473,22 @@ MIT, see [LICENSE](./LICENSE).
 
 | Компонент | Версия | Примечание |
 |---|---|---|
-| DSH desktop (`dsh-desktop`) | `0.2.1-rc.3` | Внутри Node `24.21.0` и Python `3.12.14`; плагин работает в этой среде |
+| DSH desktop (`dsh-desktop`) | `0.2.2-rc.5` | Внутри Node `24.21.0` и Python `3.12.14`; плагин работает в этой среде |
 | `dsh-ops` | `0.4.4` | Имена инструментов `ops_*` и структура аргументов сверены с этой версией |
-| Этот плагин | `0.2.9` | |
+| Этот плагин | `0.2.10` | |
 
 После обновления DSH или dsh-ops, если инструменты `ops_*` переименованы или изменены их аргументы, обновите `OPS_DELETE_TOOLS` / `OPS_WRITE_TOOLS` / `OPS_BATCH_TOOL` по новому файлу `dsh-ops/lib/capabilities/registry.js`. Неизвестные ops-инструменты с `remove/write/copy/move/batch` в имени уже ловятся запасным правилом; совсем непохожие имена — нет.
 
 ## Разбираем по пунктам
 
-### Жёсткие ограничения: эти четыре случая не пропускаются никогда
+### Жёсткие ограничения в обычном режиме
 
 | Категория | Описание |
 |---|---|
 | **Удаление корня диска** | `C:\` `D:\` `E:\`, корень подключённой флешки... корневой каталог любого диска. Удалить его — значит стереть весь диск. **Срабатывает только при удалении** — копирование файлов в корень диска или просмотр его содержимого не блокируются. |
 | **Удаление внутри системных каталогов** | `C:\Windows`, `Program Files`, `ProgramData`, `$Recycle.Bin`, `Recovery` и т. п. **Жёстко блокируется на любом уровне и в любом режиме, включая режим разработчика.** |
 | **Удаление / запись с подстановочными знаками** | Вроде `Remove-Item *.log`. Проверить каждую затронутую единицу до выполнения невозможно. **Операции только для чтения не ограничены** — `Get-ChildItem *.txt` работает как обычно. |
-| **Изменение собственной конфигурации плагина** | Блокируется и то, и другое: **значения параметров** (режим разработчика, уровень, переключатели, окно освобождения от подтверждения) можете менять только вы — на странице настроек или слэш-командами; **сами файлы конфигурации** (профильный `cordis.patch.yml`, `package.json` этого плагина) модель записать не может. **Чтение не ограничено** — смотреть она может. |
+| **Изменение собственной конфигурации плагина** | Защищаются точные пути: `dsh-fileguard.patch.yml`, старый `cordis.patch.yml` и `package.json` этого плагина, а также `cordis.patch.yml` текущего profile/home. Блокируется запись, чтение разрешено. Одноимённые файлы других плагинов не затрагиваются. **Режим разработчика разрешает обслуживание этих файлов**, но защита корней дисков и системных каталогов сохраняется. |
 
 В вопросах «трогать файлы» нативные инструменты, команды `pwsh` / `bash` и инструменты `ops_*`, регистрируемые плагином dsh-ops, обрабатываются одинаково: `ops_remove` натыкается на те же правила, что и `Remove-Item`, а `ops_read_files`, пытающийся прочитать `state/`, блокируется так же жёстко.
 
@@ -705,9 +557,9 @@ MIT, see [LICENSE](./LICENSE).
 | `tokens.json` | Ожидающие токены и цели, которые они разрешают |
 | `ai-created.json` | Обходной реестр |
 
-**Любой доступ к этому каталогу жёстко блокируется, включая чтение.** На любом уровне, любым инструментом — всё отклоняется. Причина: вся власть этой защиты заключена в этих двух файлах; если модель сможет хоть раз взглянуть, защиты не останется.
+**Без режима разработчика любой доступ к этому каталогу жёстко блокируется, включая чтение.** На любом уровне, любым инструментом — всё отклоняется. Причина: вся власть этой защиты заключена в этих двух файлах; если модель сможет хоть раз взглянуть, защиты не останется.
 
-Уровень, окно и переключатели **не** находятся в `state/` — они лежат в конфигурации плагина (на уровне профильного `cordis.patch.yml`), поэтому страница настроек может их менять. **Сам файл конфигурации тоже защищён**: если модель попытается напрямую изменить `cordis.patch.yml` или `package.json` этого плагина через `Set-Content` / `edit`, это тоже будет заблокировано (чтение не блокируется). Оба пути закрыты; двигать она может только команды в окне чата — а значения от этих команд в итоге подтверждаете вы.
+Уровень, окно и переключатели хранятся в конфигурации текущего профиля. Самозащита сравнивает точные пути нового и старого patch, манифеста и patch текущего profile/home. Одноимённые файлы других плагинов редактировать можно. Режим разработчика разрешает обслуживание защищённых файлов.
 
 **Как менять это вам**: защита блокирует модель, а не вас. Проще всего нажать на странице настроек; можно также править файл конфигурации напрямую или пользоваться командами `/guard-*`.
 
@@ -725,93 +577,21 @@ MIT, see [LICENSE](./LICENSE).
 
 ## Установка
 
-**Требование**: каталог плагина должен уметь разрешать `@deepseek-ai/schemastery` (зависимость, предоставляемая хостом). При установке в профиль через `link:`, если плагин не находится в путях поиска `node_modules` профиля, нужно вручную добавить junction — см. «Подводный камень с зависимостями» ниже.
+1. Скачайте или клонируйте репозиторий, затем выберите локальный каталог через **Плагины → Добавить плагин** в DSH либо установите опубликованный пакет.
+2. Установщик читает `dsh.bundle.patch` из `package.json`, автоматически находит `./dsh-fileguard.patch.yml` и обрабатывает зависимости. Переименовывать файлы, править profile и добавлять строки `- insert:` вручную не нужно.
+3. При обновлении установленного пакета выполните перезапуск, если этого требует менеджер. Обновлённые файлы ещё не означают загрузку нового кода процессом.
 
-### Способ 1: установка из локального каталога (самый надёжный)
+### Проверка и диагностика
 
-```powershell
-dsh plugin --profile <profile-name> add <absolute path to this repo>
-```
+Проверьте раздел настроек плагина, включение в менеджере и строки `apply;` / `commands:` в логе. После изменения параметров проверяйте реальное поведение.
 
-### Способ 2: подключить вручную
+В текущем Loader полный id `include:dsh-fileguard` нормален, локальный patch id остаётся `dsh-fileguard`. Один префикс не доказывает запрет записи. При `CONFIG-WRITE-FAIL` смотрите настоящую ошибку, повторяющиеся id и переопределения. Отдельная проверка разрешения зависимостей нужна только старым ручным установкам через `link:`; предпочтительна переустановка через менеджер.
 
-1. Положите репозиторий в любое место, например `~/.dsh/plugins/dsh-fileguard`.
-2. Добавьте две вещи в `package.json` целевого профиля:
+### Установка с помощью агента
 
-   ```jsonc
-   {
-     "dependencies": {
-       "dsh-fileguard": "link:<absolute path to repo>"
-     },
-     "dsh": {
-       "profile": {
-         "bundles": [ ..., "dsh-fileguard" ]      // ← обязательно зарегистрировать, иначе не загрузится
-       }
-     }
-   }
-   ```
+> Установи этот локальный каталог через менеджер плагинов, сообщи application/warnings, сохрани мои настройки и укажи необходимость перезапуска. Проверь раздел настроек и команды /guard-*. Не переписывай profile вручную.
 
-3. Запустите `pnpm install` в каталоге профиля.
-4. Перезапустите DSH.
-
-### Подводный камень с зависимостями (обязательно к прочтению)
-
-Если в каталоге плагина нет `node_modules/@deepseek-ai`, на этапе загрузки модуля будет ошибка:
-
-```
-ERR_MODULE_NOT_FOUND: Cannot find package '@deepseek-ai/schemastery'
-```
-
-`link:` решает только вопрос «находится ли пакет»; импорты внутри пакета ищут `node_modules` вверх по реальному пути. Добавьте junction:
-
-```powershell
-New-Item -ItemType Junction `
-  -Path "<plugin dir>\node_modules\@deepseek-ai" `
-  -Target "<profile dir>\node_modules\@deepseek-ai"
-```
-
-### Способ подключения: через bundles, а не `- insert:`
-
-Если жёстко вставить плагин в `cordis.patch.yml` профиля через `- insert:`, loader запишет его как `include:dsh-fileguard`; **`configEditor` для таких записей всегда отказывает в записи**, и страница настроек, и слэш-команды сообщают `Configuration for "dsh-fileguard" is overridden by a home patch`.
-
-Правильно — зарегистрировать имя пакета в `dsh.profile.bundles` (см. способ 2, шаг 2 выше), а в `cordis.patch.yml` оставить максимум переключатель:
-
-```yaml
-- id: dsh-fileguard
-  disabled: false
-```
-
-### Проверка установки
-
-После перезапуска посмотрите лог (по умолчанию `%TEMP%\dsh-fileguard.log`) — должно быть две строки:
-
-```
-apply; tools=object enabled=true policy=default
-commands: /guard-low /guard-default /guard-high /guard-readonly /guard-temp /guard-gettoken /guard-cleantoken /guard-dev
-```
-
-Только первая строка = плагин загрузился, но команды не зарегистрированы (служба `commands` стала готова позже 20 секунд); нет ни одной = плагин не загрузился.
-
-Слева на странице настроек должен появиться раздел «**Файловый страж**».
-
-## Пусть агент установит за вас
-
-Отправьте агенту этот текст:
-
-> Установи мне плагин dsh-fileguard:
-> 1. Положи репозиторий в `~/.dsh/plugins/dsh-fileguard`.
-> 2. В `package.json` профиля добавь `"dsh-fileguard": "link:<путь>"` в dependencies и допиши `"dsh-fileguard"` в конец `dsh.profile.bundles`.
-> 3. Если в каталоге плагина нет `node_modules/@deepseek-ai`, создай junction на такой же каталог в профиле.
-> 4. Запусти `pnpm install` в каталоге профиля.
-> 5. Не подключай через `- insert:` в `cordis.patch.yml` — из-за этого конфигурация станет незаписываемой.
-> 6. Дай мне перезапустить DSH, затем проверь, есть ли в логе две строки `apply;` и `commands:`.
->
-> **Когда закончишь, скажи мне:**
-> - Слева на странице настроек появился раздел «Файловый страж», где можно менять переключатели, уровень, окно освобождения временных файлов, сброс подсказок и режим разработчика.
-> - Когда команда блокируется, мне нужно ввести `/guard-gettoken` в чате, чтобы получить токен для неё.
-> - Уровень можно переключать в любой момент командами `/guard-low` `/guard-default` `/guard-high` `/guard-readonly` или прямо на странице настроек.
-> - Для отладки можно временно ослабить защиту через `/guard-dev on` (корни дисков и системные каталоги всё равно блокируются), и не забыть потом `/guard-dev off`.
-> - Это мягкое ограничение, а не граница безопасности; не рассчитывай, что оно остановит модель, которая решила что-то удалить.
+Для обслуживания пользователь выполняет `/guard-dev on`, затем `/guard-dev off`. Отключение обычного переключателя сохраняет самозащиту состояния и конфигурации; полностью отключайте или удаляйте плагин через менеджер.
 
 ## Параметры конфигурации
 
@@ -819,7 +599,7 @@ commands: /guard-low /guard-default /guard-high /guard-readonly /guard-temp /gua
 
 | Поле | Тип | По умолчанию | Описание |
 |---|---|---|---|
-| `enabled` | boolean | `true` | Общий переключатель. Когда выключен, все команды проходят напрямую — как будто плагин не установлен |
+| `enabled` | boolean | `true` | Переключатель обычной защиты. При отключении обычные операции разрешены; самозащита состояния и конфигурации сохраняется |
 | `policy` | string | `"default"` | Сила защиты: `low` / `default` / `high` / `readonly` |
 | `tempHours` | number | `8` | Окно освобождения по реестру (часы): обычные файлы после него уже не освобождаются, а временные имена его не смотрят. `0` = выключить окно, максимум 720 |
 | `hintResetAt` | number | `0` | Инициализация подсказки: после смены на новую метку времени пояснение «показывается один раз» появится снова |
@@ -861,9 +641,9 @@ C:\Recovery  C:\Boot  C:\PerfLogs
 **Порядок принятия решения** (`check()`):
 
 ```
-enabled=false → пропустить
-devMode=true  → пропускать только обычные операции, но сначала по-прежнему проверять корни дисков / системные каталоги
-state/ или файл конфигурации → жёсткая блокировка (файлы конфигурации проверяются только для пишущих инструментов; чтение пропускается)
+devMode=true → пропустить обычные операции и самозащищённые файлы; проверить корни / системные каталоги
+state/ или конфигурация → самозащита (конфигурация: блок записи, чтение разрешено)
+enabled=false → пропустить обычные операции
 ops_* изменяющий инструмент → пропустить dryRun; иначе перейти к тем же проверкам ниже
 не-shell инструмент → пропустить (в реестр попадают только пишущие инструменты вроде `write`/`edit`; `read`/`grep` — нет)
 обнаружен подстановочный знак → жёсткая блокировка
@@ -895,9 +675,9 @@ protectedHit → системные каталоги
 
 **Защита каталога состояния**: сопоставление путей в три слоя — весь абсолютный путь, фрагмент `dsh-fileguard/state` (ловит ненормализованные относительные пути) и `pattern` у `glob`. Нативные инструменты, shell-команды и инструменты ops проходят через одно и то же извлечение путей.
 
-**Защита файлов конфигурации** (`touchesConfigFile()`): действует только для пишущих вызовов (shell-инструменты, или `write` / `edit` / `str_replace_editor` / `apply_patch` / `multi_edit`), чтение пропускается. Условие срабатывания — `cordis.patch.yml` встречается в команде или целевом пути; либо одновременно встречаются `package.json` и `dsh-fileguard` (блокировать все `package.json` нельзя — тогда нормальная разработка станет невозможной).
+**Защита файлов конфигурации** (`touchesConfigFile()`): изменение проверяется по точным путям, а не по наличию имени в команде. Относительные пути используют workdir/первый cd; поддержаны MSYS, регистр Windows и junction. Текст документов не сканируется. Profile/home берутся из `DSH_PROFILE_DIR` / `DSH_HOME`; без них пути не угадываются. Динамические скрипты остаются ограничением мягкой защиты.
 
-**Запись конфигурации**: обработчик команды должен возвращать результат синхронно, а `configEditor.edit` асинхронный, поэтому используется fire-and-forget; после изменения loader перезагружает плагин (обычно одну-две секунды).
+**Запись конфигурации**: собственная запись определяется через `ctx.fiber.entry`, сохранение — через `configEditor.edit`. Поля volatile обновляются на месте; при каждой проверке читается актуальное значение `.get()`, старые обычные значения тоже поддерживаются. Сохранение не означает повторный apply.
 
 **Фронтенд**: `lib/client.js` обёрнут через ModuleLoader, `require('react')` вынесен наружу (синглтон хоста; включение в bundle даёт двойной React и ломает slots), регистрирует `id: 'dsh-fileguard'` / `order: 45` / `label: '文件守卫'` через `ctx.slots.inject('settings.section', ...)`, чтение и запись идут через scope, полученный из `configForms.get('dsh-fileguard')`.
 
@@ -921,22 +701,22 @@ MIT, см. [LICENSE](./LICENSE).
 
 | コンポーネント | バージョン | 補足 |
 |---|---|---|
-| DSH デスクトップ版（`dsh-desktop`） | `0.2.1-rc.3` | Node `24.21.0`・Python `3.12.14` を内蔵。プラグインはこのランタイム上で動作します |
+| DSH デスクトップ版（`dsh-desktop`） | `0.2.2-rc.5` | Node `24.21.0`・Python `3.12.14` を内蔵。プラグインはこのランタイム上で動作します |
 | `dsh-ops` | `0.4.4` | `ops_*` のツール名と引数構造はこのバージョンで確認済み |
-| このプラグイン | `0.2.9` | |
+| このプラグイン | `0.2.10` | |
 
 DSH や dsh-ops を更新して `ops_*` の名前や引数が変わった場合は、新しい `dsh-ops/lib/capabilities/registry.js` に合わせて `OPS_DELETE_TOOLS` / `OPS_WRITE_TOOLS` / `OPS_BATCH_TOOL` を更新してください。名前に `remove/write/copy/move/batch` を含む未知の ops ツールは予備ルールで拾えますが、まったく似ていない名前は拾えません。
 
 ## 一つずつ説明します
 
-### ハード制限：この4種類は決して通しません
+### 通常モードのハード制限
 
 | カテゴリ | 説明 |
 |---|---|
 | **ドライブのルート削除** | `C:\` `D:\` `E:\`、接続した USB メモリのルート……あらゆるドライブのルートディレクトリ。削除はディスク全体の消去に等しい。**削除のときだけ適用** — ルートへのファイルコピーや一覧表示はブロックしません。 |
 | **システムディレクトリ内の削除** | `C:\Windows`、`Program Files`、`ProgramData`、`$Recycle.Bin`、`Recovery` など。**すべてのレベル、あらゆるモード（開発者モードを含む）で完全ブロック。** |
 | **ワイルドカードを含む削除 / 書き込み** | `Remove-Item *.log` のようなもの。対象範囲を実行前に一つずつ確認できません。**読み取り専用の操作は制限されません** — `Get-ChildItem *.txt` は通常どおり。 |
-| **プラグイン自身の設定変更** | 両方ブロックします：**設定値**（開発者モード、レベル、スイッチ、審査免除の時間枠）は設定ページかスラッシュコマンドからあなただけが変更できます；**設定ファイルそのもの**（profile の `cordis.patch.yml`、このプラグインの `package.json`）へのモデルの書き込みはブロックします。**読み取りは制限されません** — 見ることはできます。 |
+| **プラグイン自身の設定変更** | このプラグインの `dsh-fileguard.patch.yml`、旧名 `cordis.patch.yml`、`package.json` と、現在の profile/home の `cordis.patch.yml` を具体的なパスで保護します。書き込みのみ制限し、読み取りは許可。他のプラグインの同名ファイルは対象外です。**開発者モードではこれらを編集可能**ですが、ルート削除とシステムディレクトリの保護は維持します。 |
 
 「ファイルに触る」ことに関しては、ネイティブツール、`pwsh` / `bash` コマンド、そして dsh-ops プラグインが登録する `ops_*` ツールをすべて同じに扱います。`ops_remove` は `Remove-Item` とまったく同じルールに当たり、`ops_read_files` が `state/` を読もうとしても同じように完全ブロックされます。
 
@@ -1005,9 +785,9 @@ DSH や dsh-ops を更新して `ops_*` の名前や引数が変わった場合�
 | `tokens.json` | 承認待ちのトークンと、それが許可する対象 |
 | `ai-created.json` | バイパス台帳 |
 
-**このディレクトリへのあらゆるアクセスは完全ブロックされ、読み取りも同様です。** どのレベルでも、どのツールでもすべて拒否されます。理由：このガードの権威はすべてこの2つのファイルにあり、モデルが一度でも見ればガードは意味を失うからです。
+**開発者モード以外では、このディレクトリへのあらゆるアクセスを読み取りも含めてブロックします。** どのレベルでも、どのツールでもすべて拒否されます。理由：このガードの権威はすべてこの2つのファイルにあり、モデルが一度でも見ればガードは意味を失うからです。
 
-レベル・時間枠・スイッチは `state/` には**ありません** — プラグイン設定（profile の `cordis.patch.yml` の層）にあり、だから設定ページで変更できます。その**設定ファイル自体も保護されています**：モデルが `Set-Content` / `edit` で `cordis.patch.yml` やこのプラグインの `package.json` を直接書き換えようとしても、同様にブロックされます（読み取りはブロックしません）。両方の経路が塞がれており、モデルが動かせるのはチャット欄のコマンドだけ——そしてそのコマンドが変える値は、最終的にあなたがクリックしたものです。
+レベル・時間枠・スイッチは現在の profile のプラグイン設定に保存します。自己保護は新旧 patch、マニフェスト、現在の profile/home patch の具体的なパスを比較します。他のプラグインの同名ファイルは編集可能です。開発者モードでは保護対象のファイルも保守できます。
 
 **あなた自身が変更する方法**：ガードが止めるのはモデルであって、あなたではありません。設定ページでクリックするのが一番簡単です。設定ファイルを直接編集するか、`/guard-*` コマンドを使ってもかまいません。
 
@@ -1025,93 +805,21 @@ DSH や dsh-ops を更新して `ops_*` の名前や引数が変わった場合�
 
 ## インストール
 
-**前提**：プラグインのディレクトリは `@deepseek-ai/schemastery`（ホストが提供する依存）を解決できる必要があります。`link:` で profile にインストールする場合、プラグインが profile の `node_modules` 検索パス上にないなら、junction を手動で追加する必要があります — 下の「依存関係の落とし穴」を参照。
+1. リポジトリをダウンロードまたはクローンし、DSH の**プラグイン → プラグインを追加**でローカルディレクトリを選択するか、公開パッケージをインストールします。
+2. インストーラーは `package.json` の `dsh.bundle.patch` から `./dsh-fileguard.patch.yml` を自動的に見つけ、依存関係を処理します。手動のファイル名変更、profile 編集、`- insert:` の追記は不要です。
+3. インストール済みパッケージを更新した場合、管理画面の結果に従って DSH を再起動します。ファイルの更新と実行中プロセスへの反映は別々に確認します。
 
-### 方法1：ローカルディレクトリからインストール（最も確実）
+### 確認とトラブル対応
 
-```powershell
-dsh plugin --profile <profile-name> add <absolute path to this repo>
-```
+設定項目、管理画面の有効状態、ログの `apply;` / `commands:` を確認します。設定変更後は実際の動作も検証してください。
 
-### 方法2：手動でマウント
+現在の Loader では完全 id の `include:dsh-fileguard` は正常で、ローカル patch id は `dsh-fileguard` のままです。接頭辞だけで書き込み不可とは判断できません。`CONFIG-WRITE-FAIL` が出たら実際のエラー、id 重複、設定の上書きを調べます。依存関係を別途確認する必要があるのは古い手動 `link:` インストールの場合です。管理画面からの再インストールを推奨します。
 
-1. リポジトリを任意の場所に置きます。例：`~/.dsh/plugins/dsh-fileguard`。
-2. 対象 profile の `package.json` に2か所追加します：
+### エージェントに依頼する場合
 
-   ```jsonc
-   {
-     "dependencies": {
-       "dsh-fileguard": "link:<absolute path to repo>"
-     },
-     "dsh": {
-       "profile": {
-         "bundles": [ ..., "dsh-fileguard" ]      // ← 必ず登録。登録しないと読み込まれません
-       }
-     }
-   }
-   ```
+> このローカルディレクトリをプラグイン管理ツールでインストールし、application/warnings を報告してください。既存設定を保持し、再起動の要否を明示し、設定項目と /guard-* コマンドを確認してください。profile は手動で書き換えないでください。
 
-3. profile のディレクトリで `pnpm install` を実行します。
-4. DSH を再起動します。
-
-### 依存関係の落とし穴（必読）
-
-プラグインのディレクトリに `node_modules/@deepseek-ai` がないと、モジュール読み込み段階で次のエラーが出ます：
-
-```
-ERR_MODULE_NOT_FOUND: Cannot find package '@deepseek-ai/schemastery'
-```
-
-`link:` が解決するのは「パッケージが見つかるかどうか」だけです。パッケージ内部の import は実パスから上へ `node_modules` を探します。junction を追加してください：
-
-```powershell
-New-Item -ItemType Junction `
-  -Path "<plugin dir>\node_modules\@deepseek-ai" `
-  -Target "<profile dir>\node_modules\@deepseek-ai"
-```
-
-### マウント方法：bundles を使い、`- insert:` は使わない
-
-profile の `cordis.patch.yml` で `- insert:` を使って無理やり挿し込むと、loader はそれを `include:dsh-fileguard` として記録します。この種の entry には **`configEditor` が一律で書き込みを拒否し**、設定ページもスラッシュコマンドも `Configuration for "dsh-fileguard" is overridden by a home patch` を報告します。
-
-正しい方法は、パッケージ名を `dsh.profile.bundles` に登録すること（上の方法2の手順2を参照）。`cordis.patch.yml` にはスイッチを最大1つだけ残します：
-
-```yaml
-- id: dsh-fileguard
-  disabled: false
-```
-
-### インストールの確認
-
-再起動後にログ（既定 `%TEMP%\dsh-fileguard.log`）を見てください。2行あるはずです：
-
-```
-apply; tools=object enabled=true policy=default
-commands: /guard-low /guard-default /guard-high /guard-readonly /guard-temp /guard-gettoken /guard-cleantoken /guard-dev
-```
-
-1行目だけ = プラグインは読み込まれたがコマンドが登録されていない（`commands` サービスの準備が 20 秒より遅かった）；どちらもない = プラグインが読み込まれていない。
-
-設定ページの左側に「**ファイルガード**」の項目が現れるはずです。
-
-## エージェントにインストールしてもらう
-
-以下をそのままエージェントに送ってください：
-
-> dsh-fileguard プラグインを入れてください：
-> 1. リポジトリを `~/.dsh/plugins/dsh-fileguard` に置く。
-> 2. profile の `package.json` の dependencies に `"dsh-fileguard": "link:<パス>"` を追加し、`dsh.profile.bundles` の末尾に `"dsh-fileguard"` を追加する。
-> 3. プラグインのディレクトリに `node_modules/@deepseek-ai` がなければ、profile の同じディレクトリを指す junction を作る。
-> 4. profile のディレクトリで `pnpm install` を実行する。
-> 5. `cordis.patch.yml` の `- insert:` ではマウントしない。設定が書き込めなくなるため。
-> 6. 私に DSH を再起動させ、ログに `apply;` と `commands:` の2行があるか確認する。
->
-> **終わったら教えてください：**
-> - 設定ページの左側に「ファイルガード」の項目が増え、スイッチ・レベル・一時ファイルの審査免除時間枠・プロンプトのリセット・開発者モードを変更できる。
-> - コマンドがブロックされたときは、チャット欄で `/guard-gettoken` を打ってトークンを取得し、モデルに渡す必要がある。
-> - レベルは `/guard-low` `/guard-default` `/guard-high` `/guard-readonly` でいつでも切り替えられる。設定ページから直接でもよい。
-> - デバッグ時は `/guard-dev on` で一時的に緩められる（ドライブのルートとシステムディレクトリは依然ブロック）。使い終わったら `/guard-dev off` を忘れずに。
-> - これはソフトな制約であり、セキュリティ境界ではない。削除しようとするモデルを止められるとは期待しないこと。
+保守時はユーザーが `/guard-dev on`、終了後に `/guard-dev off` を実行します。通常スイッチをオフにしても状態・設定の自己保護は残ります。完全に無効化または削除する場合はプラグイン管理画面を使います。
 
 ## 設定項目
 
@@ -1119,7 +827,7 @@ commands: /guard-low /guard-default /guard-high /guard-readonly /guard-temp /gua
 
 | フィールド | 型 | 既定値 | 説明 |
 |---|---|---|---|
-| `enabled` | boolean | `true` | 全体スイッチ。オフにするとすべてのコマンドが直接通過し、未インストールと同じになる |
+| `enabled` | boolean | `true` | 通常ガードのスイッチ。オフでも状態・設定ファイルの自己保護は維持します |
 | `policy` | string | `"default"` | ガードの強さ：`low` / `default` / `high` / `readonly` |
 | `tempHours` | number | `8` | 台帳による審査免除の時間枠（時間）：通常ファイルはこれを過ぎると免除されず、一時ファイル名はこれを見ません。`0` = 時間枠をオフ、上限 720 |
 | `hintResetAt` | number | `0` | プロンプトの初期化：新しいタイムスタンプに変えると、「一度だけ表示」の説明が再び現れる |
@@ -1161,9 +869,9 @@ C:\Recovery  C:\Boot  C:\PerfLogs
 **判定順序**（`check()`）：
 
 ```
-enabled=false → 通過
-devMode=true  → 通常操作のみ通過。ただし先にドライブのルート / システムディレクトリを確認
-state/ または設定ファイル → 完全ブロック（設定ファイルは書き込み系ツールのみ確認、読み取りは通過）
+devMode=true → 通常操作と自己保護ファイルを許可。ただしルート / システムディレクトリを確認
+state/ または設定ファイル → 自己保護（設定は書き込みのみ制限）
+enabled=false → 通常操作を許可
 ops_* の変更系ツール → dryRun なら通過、それ以外は下の同じ判定へ
 shell 以外のツール → 通過（台帳に記録するのは `write`/`edit` など書き込むツールだけ。`read`/`grep` は記録しない）
 ワイルドカード検出 → 完全ブロック
@@ -1195,9 +903,9 @@ high レベル → 削除も書き込みもブロック
 
 **状態ディレクトリの保護**：パス照合は三層 — 絶対パス全体、`dsh-fileguard/state` の断片（正規化されていない相対パスを捕捉）、`glob` の `pattern`。ネイティブツール、shell コマンド、ops ツールは同じパス抽出を通ります。
 
-**設定ファイルの保護**（`touchesConfigFile()`）：書き込み系の呼び出しにのみ有効（shell ツール、または `write` / `edit` / `str_replace_editor` / `apply_patch` / `multi_edit`）。読み取りは通過。発動条件 — コマンドまたは対象パスに `cordis.patch.yml` が現れる；または `package.json` と `dsh-fileguard` が同時に現れる（すべての `package.json` をブロックすると通常の開発ができなくなるため）。
+**設定ファイルの保護**（`touchesConfigFile()`）：変更対象の具体的なパスを比較し、コマンド全体のファイル名包含判定を廃止しました。相対パスは workdir/最初の cd を使い、MSYS、Windows の大文字小文字、junction に対応。文書本文は走査しません。Profile/home は `DSH_PROFILE_DIR` / `DSH_HOME` から取得し、未指定時は推測しません。動的スクリプトはソフト制約の限界です。
 
-**設定の書き込み**：コマンドハンドラは同期的に返す必要があり、`configEditor.edit` は async なので fire-and-forget。変更後は loader がプラグインを再読み込みして反映します（通常 1〜2 秒）。
+**設定の書き込み**：`ctx.fiber.entry` で自身の項目を指定し、`configEditor.edit` で保存します。volatile はその場で更新され、各判定で `.get()` の現在値を読みます。旧版の通常値にも対応し、保存と apply の再実行を混同しません。
 
 **フロントエンド**：`lib/client.js` は ModuleLoader でラップされ、`require('react')` は外部化（ホストのシングルトン。bundle に含めると二重 React になり slots が落ちる）。`ctx.slots.inject('settings.section', ...)` で `id: 'dsh-fileguard'` / `order: 45` / `label: '文件守卫'` を登録し、読み書きは `configForms.get('dsh-fileguard')` で得た scope を通します。
 
