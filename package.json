@@ -1,6 +1,6 @@
 {
   "name": "dsh-fileguard",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "description": "文件守卫：删除/写入命令先拦下来，模型说明清楚、用户给了 token 才放行；AI 自己写的临时文件按台账免审",
   "type": "module",
   "main": "./lib/index.js",
@@ -8,16 +8,27 @@
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
-    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./dsh-fileguard.patch.yml": "./dsh-fileguard.patch.yml",
     "./package.json": "./package.json"
   },
   "dsh": {
     "bundle": {
-      "patch": "./cordis.patch.yml"
+      "patch": "./dsh-fileguard.patch.yml"
     },
     "client": {
       "platform": "web"
     }
+  },
+  "files": [
+    "lib/index.js",
+    "lib/config-paths.js",
+    "lib/client.js",
+    "dsh-fileguard.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node tests/config-protection.test.mjs"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.18.1"
