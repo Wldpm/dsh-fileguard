@@ -1,0 +1,7 @@
+# 包清单的 dsh.bundle.patch 指向本文件，安装器自动读取，无需用户改名。
+# 插件本地 id 与设置命名空间 NS 保持一致，且在当前 profile 内唯一。
+# 当前 Loader 显示完整 id 为 include:dsh-fileguard 是正常情况。
+# 配置默认值由 Config schema 提供，用户配置由宿主 configEditor 管理。
+- insert:
+    - id: dsh-fileguard
+      name: dsh-fileguard
