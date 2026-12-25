@@ -15,9 +15,9 @@
 
 | 组件 | 版本 | 说明 |
 |---|---|---|
-| DSH 桌面版（`dsh-desktop`） | `0.2.2-rc.5` | 内置 Node `24.21.0`、Python `3.12.14`；插件跑在这套运行时里 |
+| DSH 桌面版（`dsh-desktop`） | `0.3.0-rc.4` | 内置 Node `24.21.0`、Python `3.12.14`；插件跑在这套运行时里 |
 | `dsh-ops` | `0.4.4` | `ops_*` 的工具名和参数结构按这个版本核对过 |
-| 本插件 | `0.2.10` | |
+| 本插件 | `0.2.11` | |
 
 DSH 或 dsh-ops 升级后，如果 `ops_*` 工具改名或改参数，请对照新版 `dsh-ops/lib/capabilities/registry.js` 更新 `OPS_DELETE_TOOLS` / `OPS_WRITE_TOOLS` / `OPS_BATCH_TOOL`。名字里带 `remove/write/copy/move/batch` 的未知 ops 工具已经兜底拦了，完全不相干的名字则兜不住。
 
@@ -72,7 +72,7 @@ DSH 或 dsh-ops 升级后，如果 `ops_*` 工具改名或改参数，请对照�
 
 **只认台账上登记过的路径**——你自己新建的文件不在账上，照旧要确认。也正因如此它不碰文件内容，只看路径和台账里的记录时间。
 
-四条限制：
+免审规则：
 
 1. **目录不放行**：刚 clone 的仓库、刚解压的包也会被记进台账，但删错的代价大，一律走确认。
 2. **通配符不放行**。
@@ -98,8 +98,10 @@ DSH 或 dsh-ops 升级后，如果 `ops_*` 工具改名或改参数，请对照�
 
 | 文件 | 内容 |
 |---|---|
-| `tokens.json` | 待放行的 token 及它授权的目标 |
-| `ai-created.json` | 旁路台账 |
+| `dsh-fileguard-tokens.json` | 待放行的 token 及它授权的目标 |
+| `dsh-fileguard-ai-created.json` | 旁路台账 |
+
+0.2.11 使用专属状态文件，保留旧文件但不沿用旧授权和免审记录。仅在 `tools/result` 返回成功且新文件确实存在后登记，文件身份变化后需重新确认。
 
 **未开启开发者模式时，守卫对这个目录的任何访问都拦死，读取也算。** 不管哪一档、用哪个工具，全部拒绝。理由：这套守卫的全部权威都在这两个文件里，模型能看一眼就等于没有守卫。
 
@@ -205,7 +207,7 @@ high 档              → 删除和写入都拦
 其余                 → 台账免审（窗口内，或名字像临时文件）→ token 校验 → 拦一次并发 token
 ```
 
-**token**：16 位，字母表去掉 `I O 0 1` 避免抄错；存在 `state/tokens.json`，同一批目标复用同一个 token，用掉即删。识别正则 `#\s*fg[:\-]([A-Za-z0-9]{16})\b`，匹配后从命令里剥掉再解析路径，避免 token 被当成文件名。
+**token**：16 位，字母表去掉 `I O 0 1` 避免抄错；存在 `state/dsh-fileguard-tokens.json`，同一批目标复用同一个 token，用掉即删。识别正则 `#\s*fg[:\-]([A-Za-z0-9]{16})\b`，匹配后从命令里剥掉再解析路径，避免 token 被当成文件名。
 
 **路径归一化**：全小写、反斜杠转正斜杠、去尾斜杠，盘根用 `/^[a-z]:\\$/` 精确判定（不能用 `startsWith('c:\\')`，那会把整块盘锁死）。
 
@@ -213,7 +215,7 @@ high 档              → 删除和写入都拦
 
 **dsh-ops 工具集**：`ops_remove`、`ops_write_file`、`ops_edit_file`、`ops_replace`、`ops_copy`、`ops_move`、`ops_batch`（`action` 为 `run` / `resume` 时）与 shell 命令同权处理——档位、盘根、系统目录、`state/`、配置文件一律照旧生效；`dryRun: true`、`action=plan` 和只读 ops 工具（`ops_stat`、`ops_grep`、`ops_result` 等）不受影响。路径从 `path` / `to` / `files[].path` / `pattern` / `glob[]` / `script_path` / `workdir` 取，`ops_batch` 还会把 `operations[].path`、`operations[].to` 按 `root` 拼成绝对路径。`ops_` 前缀硬编码在 `dsh-ops/lib/policy.js`，改不了；名字里带 `remove/move/rename/write/edit/replace/copy/truncate/batch` 的未知 ops 工具也按变更处理，插件升级后不会自动多出后门。
 
-**ops 工具怎么带 token**：它们没有命令行，参数 schema 又是封闭的（`additionalProperties: false`），塞不进 `# fg:<token>`。所以 `/guard-gettoken` 在你看到 token 的那一刻给它打上 `seen` 标记——只有被你亲眼看过的 token 才允许从 ops 通道放行；模型自己去 `state/tokens.json` 翻是拿不到的，那个目录对它拦死。你让它把同样的调用原样重发一遍即可，一个参数都不用改。被拦了好几批时，`/guard-gettoken` 会把每一批都列出来、各配一个 token，互不覆盖；哪批被用掉哪批才失效，剩下的照旧留在那儿。
+**ops 工具怎么带 token**：它们没有命令行，参数 schema 又是封闭的（`additionalProperties: false`），塞不进 `# fg:<token>`。所以 `/guard-gettoken` 在你看到 token 的那一刻给它打上 `seen` 标记——只有被你亲眼看过的 token 才允许从 ops 通道放行；模型自己去 `state/dsh-fileguard-tokens.json` 翻是拿不到的，那个目录对它拦死。你让它把同样的调用原样重发一遍即可，一个参数都不用改。被拦了好几批时，`/guard-gettoken` 会把每一批都列出来、各配一个 token，互不覆盖；哪批被用掉哪批才失效，剩下的照旧留在那儿。
 
 **路径写法**：`C:\`、`C:/`、`\\server\` 和 git-bash 的 `/c/Users/...` 都认。MSYS 写法会先归一成 `c:/Users/...` 再和 token 里记的路径比对，所以同一份文件换个写法重发也能命中——不会退化成一串对不上的 `cmd:` 签名。
 
@@ -247,9 +249,9 @@ And even after full-permission mode is on, this plugin can force the model to fi
 
 | Component | Version | Notes |
 |---|---|---|
-| DSH desktop (`dsh-desktop`) | `0.2.2-rc.5` | Bundles Node `24.21.0` and Python `3.12.14`; the plugin runs inside this runtime |
+| DSH desktop (`dsh-desktop`) | `0.3.0-rc.4` | Bundles Node `24.21.0` and Python `3.12.14`; the plugin runs inside this runtime |
 | `dsh-ops` | `0.4.4` | `ops_*` tool names and argument shapes were verified against this version |
-| This plugin | `0.2.10` | |
+| This plugin | `0.2.11` | |
 
 After upgrading DSH or dsh-ops, if the `ops_*` tools are renamed or their arguments change, update `OPS_DELETE_TOOLS` / `OPS_WRITE_TOOLS` / `OPS_BATCH_TOOL` against the new `dsh-ops/lib/capabilities/registry.js`. Unknown ops tools whose names contain `remove/write/copy/move/batch` are already covered by the fallback; completely unrelated names are not.
 
@@ -328,8 +330,10 @@ The plugin keeps what must stay secret in `state/` under the plugin directory:
 
 | File | Contents |
 |---|---|
-| `tokens.json` | Pending approval tokens and the targets they authorize |
-| `ai-created.json` | The bypass ledger |
+| `dsh-fileguard-tokens.json` | Pending approval tokens and the targets they authorize |
+| `dsh-fileguard-ai-created.json` | The bypass ledger |
+
+0.2.11 leaves old state files untouched and starts with fresh approvals and exemptions. New files are recorded only after a successful tool result and a filesystem check. Replaced files require confirmation again.
 
 **Unless developer mode is enabled, any access to this directory is hard-blocked, reads included.** Whatever the tier and whatever the tool, all are refused. The reason: all of this guard's authority lives in these two files; if the model could glance at them, there would be no guard at all.
 
@@ -431,7 +435,7 @@ high tier → both deletion and writing blocked
 otherwise → ledger exemption (within the window, or the name looks temporary) → token check → block once and issue a token
 ```
 
-**token**: 16 characters, with `I O 0 1` removed from the alphabet to avoid transcription errors; stored in `state/tokens.json`; the same batch of targets reuses one token, which is deleted once used. Recognition regex `#\s*fg[:\-]([A-Za-z0-9]{16})\b`; after matching, it is stripped from the command before paths are parsed, so the token isn't treated as a filename.
+**token**: 16 characters, with `I O 0 1` removed from the alphabet to avoid transcription errors; stored in `state/dsh-fileguard-tokens.json`; the same batch of targets reuses one token, which is deleted once used. Recognition regex `#\s*fg[:\-]([A-Za-z0-9]{16})\b`; after matching, it is stripped from the command before paths are parsed, so the token isn't treated as a filename.
 
 **Path normalization**: lowercase, backslashes to forward slashes, trailing slash removed; drive roots are matched exactly with `/^[a-z]:\\$/` (never `startsWith('c:\\')`, which would lock the entire drive).
 
@@ -439,7 +443,7 @@ otherwise → ledger exemption (within the window, or the name looks temporary) 
 
 **The dsh-ops tool set**: `ops_remove`, `ops_write_file`, `ops_edit_file`, `ops_replace`, `ops_copy`, `ops_move` and `ops_batch` (when `action` is `run` / `resume`) are handled with the same authority as shell commands — tiers, drive roots, system directories, `state/` and config files all apply exactly as before; `dryRun: true`, `action=plan` and the read-only ops tools (`ops_stat`, `ops_grep`, `ops_result`, ...) are unaffected. Paths are taken from `path` / `to` / `files[].path` / `pattern` / `glob[]` / `script_path` / `workdir`, and `ops_batch` additionally joins `operations[].path` and `operations[].to` onto `root` as absolute paths. The `ops_` prefix is hardcoded in `dsh-ops/lib/policy.js` and can't be changed; unknown ops tools whose names contain `remove/move/rename/write/edit/replace/copy/truncate/batch` are also treated as mutations, so a plugin upgrade can't quietly open a new back door.
 
-**How ops tools carry a token**: they have no command line, and their argument schemas are closed (`additionalProperties: false`), so `# fg:<token>` cannot be smuggled in. Instead, `/guard-gettoken` marks the token as `seen` at the moment you see it — only a token you have personally laid eyes on may pass through the ops channel; the model can't fetch it from `state/tokens.json`, which is hard-blocked for it. Just have it resend the identical call, without changing a single parameter. When several batches are blocked, `/guard-gettoken` lists every one of them with its own token, none overwriting another; a batch expires only when its own token is used up, and the rest stay put.
+**How ops tools carry a token**: they have no command line, and their argument schemas are closed (`additionalProperties: false`), so `# fg:<token>` cannot be smuggled in. Instead, `/guard-gettoken` marks the token as `seen` at the moment you see it — only a token you have personally laid eyes on may pass through the ops channel; the model can't fetch it from `state/dsh-fileguard-tokens.json`, which is hard-blocked for it. Just have it resend the identical call, without changing a single parameter. When several batches are blocked, `/guard-gettoken` lists every one of them with its own token, none overwriting another; a batch expires only when its own token is used up, and the rest stay put.
 
 **Path styles**: `C:\`, `C:/`, `\\server\` and git-bash's `/c/Users/...` are all recognised. An MSYS path is normalised to `c:/Users/...` before being compared with the paths recorded in the token, so resending the same file in a different notation still matches — it never degrades into a mismatched `cmd:` signature.
 
@@ -473,9 +477,9 @@ MIT, see [LICENSE](./LICENSE).
 
 | Компонент | Версия | Примечание |
 |---|---|---|
-| DSH desktop (`dsh-desktop`) | `0.2.2-rc.5` | Внутри Node `24.21.0` и Python `3.12.14`; плагин работает в этой среде |
+| DSH desktop (`dsh-desktop`) | `0.3.0-rc.4` | Внутри Node `24.21.0` и Python `3.12.14`; плагин работает в этой среде |
 | `dsh-ops` | `0.4.4` | Имена инструментов `ops_*` и структура аргументов сверены с этой версией |
-| Этот плагин | `0.2.10` | |
+| Этот плагин | `0.2.11` | |
 
 После обновления DSH или dsh-ops, если инструменты `ops_*` переименованы или изменены их аргументы, обновите `OPS_DELETE_TOOLS` / `OPS_WRITE_TOOLS` / `OPS_BATCH_TOOL` по новому файлу `dsh-ops/lib/capabilities/registry.js`. Неизвестные ops-инструменты с `remove/write/copy/move/batch` в имени уже ловятся запасным правилом; совсем непохожие имена — нет.
 
@@ -554,8 +558,10 @@ MIT, see [LICENSE](./LICENSE).
 
 | Файл | Содержимое |
 |---|---|
-| `tokens.json` | Ожидающие токены и цели, которые они разрешают |
-| `ai-created.json` | Обходной реестр |
+| `dsh-fileguard-tokens.json` | Ожидающие токены и цели, которые они разрешают |
+| `dsh-fileguard-ai-created.json` | Обходной реестр |
+
+Версия 0.2.11 сохраняет старые файлы, но не переносит разрешения и исключения. Новый файл регистрируется после успешного выполнения и проверки на диске. Замена файла требует нового подтверждения.
 
 **Без режима разработчика любой доступ к этому каталогу жёстко блокируется, включая чтение.** На любом уровне, любым инструментом — всё отклоняется. Причина: вся власть этой защиты заключена в этих двух файлах; если модель сможет хоть раз взглянуть, защиты не останется.
 
@@ -657,7 +663,7 @@ protectedHit → системные каталоги
 иначе → освобождение по реестру (в окне или имя похоже на временное) → проверка токена → блок один раз и выдача токена
 ```
 
-**token**: 16 символов, из алфавита убраны `I O 0 1` во избежание ошибок при переписывании; хранится в `state/tokens.json`; для одной партии целей переиспользуется один токен, после использования удаляется. Регулярное выражение распознавания `#\s*fg[:\-]([A-Za-z0-9]{16})\b`; после совпадения токен вырезается из команды перед разбором путей, чтобы его не приняли за имя файла.
+**token**: 16 символов, из алфавита убраны `I O 0 1` во избежание ошибок при переписывании; хранится в `state/dsh-fileguard-tokens.json`; для одной партии целей переиспользуется один токен, после использования удаляется. Регулярное выражение распознавания `#\s*fg[:\-]([A-Za-z0-9]{16})\b`; после совпадения токен вырезается из команды перед разбором путей, чтобы его не приняли за имя файла.
 
 **Нормализация путей**: всё в нижний регистр, обратные слэши в прямые, завершающий слэш убирается; корни дисков определяются точным совпадением с `/^[a-z]:\\$/` (нельзя `startsWith('c:\\')` — это заблокирует весь диск).
 
@@ -667,7 +673,7 @@ protectedHit → системные каталоги
 
 **Набор инструментов dsh-ops**: `ops_remove`, `ops_write_file`, `ops_edit_file`, `ops_replace`, `ops_copy`, `ops_move` и `ops_batch` (когда `action` равен `run` / `resume`) обрабатываются с теми же полномочиями, что и shell-команды — уровни, корни дисков, системные каталоги, `state/` и файлы конфигурации действуют ровно так же; `dryRun: true`, `action=plan` и инструменты ops только для чтения (`ops_stat`, `ops_grep`, `ops_result`, ...) не затрагиваются. Пути берутся из `path` / `to` / `files[].path` / `pattern` / `glob[]` / `script_path` / `workdir`, а `ops_batch` дополнительно склеивает `operations[].path` и `operations[].to` с `root` в абсолютные пути. Префикс `ops_` жёстко зашит в `dsh-ops/lib/policy.js` и не меняется; неизвестные ops-инструменты, в имени которых есть `remove/move/rename/write/edit/replace/copy/truncate/batch`, тоже считаются изменяющими, так что обновление плагина не откроет тихо новую лазейку.
 
-**Как инструменты ops несут токен**: у них нет командной строки, а схемы аргументов закрыты (`additionalProperties: false`), поэтому `# fg:<token>` туда не подложить. Вместо этого `/guard-gettoken` помечает токен как `seen` в тот момент, когда вы его увидели — через канал ops может пройти только токен, который вы лично видели; модель не достанет его из `state/tokens.json`, который для неё жёстко заблокирован. Просто попросите её повторить тот же вызов, не меняя ни одного параметра. Если заблокировано несколько партий, `/guard-gettoken` перечислит каждую со своим токеном, не перекрывая друг друга; партия исчезает только когда израсходован её токен, остальные остаются на месте.
+**Как инструменты ops несут токен**: у них нет командной строки, а схемы аргументов закрыты (`additionalProperties: false`), поэтому `# fg:<token>` туда не подложить. Вместо этого `/guard-gettoken` помечает токен как `seen` в тот момент, когда вы его увидели — через канал ops может пройти только токен, который вы лично видели; модель не достанет его из `state/dsh-fileguard-tokens.json`, который для неё жёстко заблокирован. Просто попросите её повторить тот же вызов, не меняя ни одного параметра. Если заблокировано несколько партий, `/guard-gettoken` перечислит каждую со своим токеном, не перекрывая друг друга; партия исчезает только когда израсходован её токен, остальные остаются на месте.
 
 **Запись путей**: `C:\`, `C:/`, `\\server\` и git-bash-стиль `/c/Users/...` — всё распознаётся. MSYS-путь сначала нормализуется в `c:/Users/...` и только потом сравнивается с путями в токене, поэтому тот же файл, переотправленный в другой записи, всё равно совпадёт — и не выродится в несовпадающую подпись `cmd:`.
 
@@ -701,9 +707,9 @@ MIT, см. [LICENSE](./LICENSE).
 
 | コンポーネント | バージョン | 補足 |
 |---|---|---|
-| DSH デスクトップ版（`dsh-desktop`） | `0.2.2-rc.5` | Node `24.21.0`・Python `3.12.14` を内蔵。プラグインはこのランタイム上で動作します |
+| DSH デスクトップ版（`dsh-desktop`） | `0.3.0-rc.4` | Node `24.21.0`・Python `3.12.14` を内蔵。プラグインはこのランタイム上で動作します |
 | `dsh-ops` | `0.4.4` | `ops_*` のツール名と引数構造はこのバージョンで確認済み |
-| このプラグイン | `0.2.10` | |
+| このプラグイン | `0.2.11` | |
 
 DSH や dsh-ops を更新して `ops_*` の名前や引数が変わった場合は、新しい `dsh-ops/lib/capabilities/registry.js` に合わせて `OPS_DELETE_TOOLS` / `OPS_WRITE_TOOLS` / `OPS_BATCH_TOOL` を更新してください。名前に `remove/write/copy/move/batch` を含む未知の ops ツールは予備ルールで拾えますが、まったく似ていない名前は拾えません。
 
@@ -782,8 +788,10 @@ DSH や dsh-ops を更新して `ops_*` の名前や引数が変わった場合�
 
 | ファイル | 内容 |
 |---|---|
-| `tokens.json` | 承認待ちのトークンと、それが許可する対象 |
-| `ai-created.json` | バイパス台帳 |
+| `dsh-fileguard-tokens.json` | 承認待ちのトークンと、それが許可する対象 |
+| `dsh-fileguard-ai-created.json` | バイパス台帳 |
+
+0.2.11 では旧ファイルを残し、承認と免除は引き継ぎません。ツールが成功し、新規ファイルの存在を確認してから記録します。ファイルが置き換わると再確認が必要です。
 
 **開発者モード以外では、このディレクトリへのあらゆるアクセスを読み取りも含めてブロックします。** どのレベルでも、どのツールでもすべて拒否されます。理由：このガードの権威はすべてこの2つのファイルにあり、モデルが一度でも見ればガードは意味を失うからです。
 
@@ -885,7 +893,7 @@ high レベル → 削除も書き込みもブロック
 それ以外 → 台帳による免除（時間枠内、または一時ファイルらしい名前）→ トークン検証 → 一度だけブロックしてトークン発行
 ```
 
-**token**：16 文字。書き写し間違いを避けるためアルファベットから `I O 0 1` を除外。`state/tokens.json` に保存し、同じ対象バッチでは同じトークンを再利用、使えば削除。認識用正規表現 `#\s*fg[:\-]([A-Za-z0-9]{16})\b`。マッチ後、パス解析の前にコマンドから取り除き、トークンがファイル名として扱われないようにします。
+**token**：16 文字。書き写し間違いを避けるためアルファベットから `I O 0 1` を除外。`state/dsh-fileguard-tokens.json` に保存し、同じ対象バッチでは同じトークンを再利用、使えば削除。認識用正規表現 `#\s*fg[:\-]([A-Za-z0-9]{16})\b`。マッチ後、パス解析の前にコマンドから取り除き、トークンがファイル名として扱われないようにします。
 
 **パスの正規化**：すべて小文字化、バックスラッシュをスラッシュへ、末尾スラッシュを削除。ドライブのルートは `/^[a-z]:\\$/` で厳密に判定（`startsWith('c:\\')` は不可 — ディスク全体をロックしてしまう）。
 
@@ -895,7 +903,7 @@ high レベル → 削除も書き込みもブロック
 
 **dsh-ops ツール群**：`ops_remove`、`ops_write_file`、`ops_edit_file`、`ops_replace`、`ops_copy`、`ops_move`、および `ops_batch`（`action` が `run` / `resume` のとき）は shell コマンドと同じ権限で扱います — レベル、ドライブのルート、システムディレクトリ、`state/`、設定ファイルがこれまでどおり効きます。`dryRun: true`、`action=plan`、読み取り専用の ops ツール（`ops_stat`、`ops_grep`、`ops_result` など）は影響を受けません。パスは `path` / `to` / `files[].path` / `pattern` / `glob[]` / `script_path` / `workdir` から取り、`ops_batch` はさらに `operations[].path` と `operations[].to` を `root` に結合して絶対パスにします。`ops_` の接頭辞は `dsh-ops/lib/policy.js` にハードコードされていて変更できません。名前に `remove/move/rename/write/edit/replace/copy/truncate/batch` を含む未知の ops ツールも変更系として扱うので、プラグインの更新で静かに新しい抜け道が開くことはありません。
 
-**ops ツールがトークンをどう受け取るか**：コマンドラインがなく、引数のスキーマも閉じている（`additionalProperties: false`）ため、`# fg:<token>` を紛れ込ませることはできません。代わりに `/guard-gettoken` が、あなたがトークンを見たその瞬間に `seen` の印を付けます — ops の経路を通れるのは、あなた自身が目にしたトークンだけです。モデルが `state/tokens.json` から取り出すことはできません（そのディレクトリはモデルに対して完全ブロックです）。同じ呼び出しをパラメータ一つ変えずに再送させるだけで済みます。複数のバッチがブロックされている場合、`/guard-gettoken` はそれぞれに専用のトークンを付けて全部列挙し、互いに上書きしません。使われたバッチだけが失効し、残りはそのまま残ります。
+**ops ツールがトークンをどう受け取るか**：コマンドラインがなく、引数のスキーマも閉じている（`additionalProperties: false`）ため、`# fg:<token>` を紛れ込ませることはできません。代わりに `/guard-gettoken` が、あなたがトークンを見たその瞬間に `seen` の印を付けます — ops の経路を通れるのは、あなた自身が目にしたトークンだけです。モデルが `state/dsh-fileguard-tokens.json` から取り出すことはできません（そのディレクトリはモデルに対して完全ブロックです）。同じ呼び出しをパラメータ一つ変えずに再送させるだけで済みます。複数のバッチがブロックされている場合、`/guard-gettoken` はそれぞれに専用のトークンを付けて全部列挙し、互いに上書きしません。使われたバッチだけが失効し、残りはそのまま残ります。
 
 **パスの書き方**：`C:\`、`C:/`、`\\server\`、そして git-bash の `/c/Users/...` をすべて認識します。MSYS 形式はまず `c:/Users/...` に正規化してからトークン内のパスと照合するので、同じファイルを別の書き方で再送しても一致します — 食い違う `cmd:` 署名に退化することはありません。
 

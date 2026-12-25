@@ -4,10 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { createConfigProtection } from '../lib/config-paths.js';
+import { createConfigProtection } from '../lib/dsh-fileguard-config-paths.js';
 
 // 所有状态都隔离在新临时目录，绝不读取或修改运行实例的 token 和台账。
-const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'fileguard-0210-'));
+const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-fileguard-0211-'));
 process.env.DSH_FILEGUARD_STATE = path.join(fixture, 'state');
 process.env.DSH_FILEGUARD_LOG = path.join(fixture, 'guard.log');
 process.env.DSH_PROFILE_DIR = path.join(fixture, 'profile');
@@ -28,6 +28,8 @@ function harness(raw = {}, dynamic = false, save) {
   const commands = new Map();
   let guard;
   let lastPatch;
+  let result;
+  let lastExec;
   const entry = { options: { id: 'dsh-fileguard' } };
   const editor = {
     entries: () => [],
@@ -41,6 +43,7 @@ function harness(raw = {}, dynamic = false, save) {
   };
   const ctx = {
     fiber: { entry },
+    on: (event, fn) => { assert.equal(event, 'tools/result'); result = fn; },
     tools: { guard: (fn) => { guard = fn; } },
     get: (name) => name === 'commands' ? { register: (def) => commands.set(def.name, def) } : name === 'configEditor' ? editor : undefined,
     effect: (fn) => fn(),
@@ -48,7 +51,8 @@ function harness(raw = {}, dynamic = false, save) {
   apply(ctx, config);
   return {
     values, commands,
-    call: (name, args) => guard({ name, arguments: args }),
+    call: (name, args, cwd = root) => guard(lastExec = { name, arguments: args, token: Symbol(), host: { cwd } }),
+    finish: (isError = false, value = {}) => result(lastExec, { isError, value }),
     patch: () => lastPatch,
   };
 }
@@ -232,6 +236,7 @@ test('AI 新建临时文件仍可免审，窗口为零时禁用', () => {
   const h = harness();
   passed(h.call('write', { file_path: aiFile }));
   fs.writeFileSync(aiFile, 'AI 新建文件');
+  h.finish();
   passed(shell(h, `Remove-Item '${aiFile}'`));
   const disabled = harness({ tempHours: 0 });
   assert.match(shell(disabled, `Remove-Item '${aiFile}'`) ?? '', /【dsh-fileguard 拦截】/);
@@ -247,4 +252,90 @@ test('多批 token 独立，清空后旧授权失效', () => {
   assert.match(text, /another-user/);
   h.commands.get('guard-cleantoken').handler();
   assert.match(shell(h, cmd) ?? '', /【dsh-fileguard 拦截】/);
+});
+
+const ledgerFile = path.join(process.env.DSH_FILEGUARD_STATE, 'dsh-fileguard-ai-created.json');
+const ledger = () => JSON.parse(fs.readFileSync(ledgerFile, 'utf8'));
+const keyOf = (file) => path.win32.normalize(file).toLowerCase();
+test('相对补丁按宿主工作目录匹配，正文和其他插件的同名配置不冲突', () => {
+  const h = harness();
+  const input = '*** Begin Patch\n*** Update File: dsh-fileguard.patch.yml\n@@\n+内容\n*** End Patch';
+  configDenied(h.call('apply_patch', { input }));
+  passed(h.call('apply_patch', { input }, other));
+  passed(h.call('apply_patch', { input: input.replace('dsh-fileguard.patch.yml', 'notes.txt').replace('内容', ownPatch) }));
+  configDenied(h.call('apply_patch', { input: '*** Begin Patch\n*** Update File: x\n*** Move to: package.json\n*** End Patch' }));
+  passed(h.call('edit', { file_path: path.join(other, 'state', 'dsh-fileguard-tokens.json') }));
+  assert.match(h.call('read', { file_path: 'state/dsh-fileguard-tokens.json' }, fixture), /状态目录/);
+});
+test('仅成功且实际创建的操作记账', () => {
+  const h = harness();
+  for (const mode of ['失败', '未创建', '非零退出']) {
+    const file = path.join(other, `${mode}.tmp`);
+    passed(h.call('write', { file_path: file }));
+    assert.equal(ledger()[keyOf(file)], undefined);
+    if (mode !== '未创建') fs.writeFileSync(file, '模拟内容');
+    h.finish(mode === '失败', { exitCode: mode === '非零退出' ? 1 : 0 });
+    assert.equal(ledger()[keyOf(file)], undefined);
+  }
+});
+test('移动继承 AI 所有权，原路径失效，同名替换文件不继承', () => {
+  const h = harness({ policy: 'low' });
+  const src = path.join(other, 'before.tmp');
+  const to = path.join(other, 'after.tmp');
+  passed(h.call('write', { file_path: 'before.tmp' }, other));
+  fs.writeFileSync(src, '新建');
+  h.finish();
+  passed(h.call('ops_move', { path: src, to }));
+  fs.renameSync(src, to);
+  h.finish();
+  assert.equal(ledger()[keyOf(src)], undefined);
+  assert.equal(ledger()[keyOf(to)].owner, 'ai');
+  passed(shell(harness(), `Remove-Item '${to}'`));
+  fs.renameSync(to, src);
+  fs.writeFileSync(to, '替换');
+  assert.match(shell(harness(), `Remove-Item '${to}'`), /拦截/);
+});
+test('Shell 相对路径按工具目录登记和确认', () => {
+  const h = harness();
+  passed(shell(h, 'Set-Content local.tmp -Value x', other));
+  fs.writeFileSync(path.join(other, 'local.tmp'), 'x');
+  h.finish();
+  passed(shell(h, 'Remove-Item local.tmp', other));
+  assert.match(shell(h, 'Remove-Item local.tmp', root), /拦截/);
+});
+test('授权保存失败时不报告成功，也不放行；恢复后只消费一次', () => {
+  const h = harness();
+  h.commands.get('guard-cleantoken').handler();
+  const cmd = `Remove-Item '${path.join(other, 'approval.tmp')}'`;
+  assert.match(shell(h, cmd), /拦截/);
+  const get = () => h.commands.get('guard-gettoken').handler();
+  const rename = fs.renameSync;
+  const fail = () => { throw new Error('模拟保存失败'); };
+  let approved;
+  try {
+    fs.renameSync = fail;
+    assert.equal(get().kind, 'error');
+    fs.renameSync = rename;
+    approved = `${cmd} # fg:${get().text.match(/token:([A-Z0-9]{16})/)[1]}`;
+    fs.renameSync = fail;
+    assert.match(shell(h, approved), /保存失败/);
+  } finally { fs.renameSync = rename; }
+  passed(shell(h, approved));
+  assert.match(shell(h, approved), /拦截/);
+});
+test('混合格式台账超过 5000 条按时间淘汰，保留最新记录', async () => {
+  const rows = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`old${i}`, i % 2 ? i + 1 : { at: i + 1, owner: 'user' }]));
+  fs.writeFileSync(ledgerFile, JSON.stringify(rows));
+  const fresh = await import('../lib/index.js?capacity');
+  let guard, result;
+  fresh.apply({ tools: { guard: fn => { guard = fn; } }, on: (_, fn) => { result = fn; }, get: () => ({ register() {} }), effect: fn => fn() }, Config({ enabled: true }));
+  const file = path.join(other, 'newest.tmp');
+  const exec = { name: 'write', arguments: { file_path: file }, token: Symbol() };
+  passed(guard(exec));
+  fs.writeFileSync(file, '新建');
+  result(exec, { isError: false });
+  const map = ledger();
+  assert.equal(Object.keys(map).length, 5000);
+  assert.equal(map.old0, undefined);
+  assert.equal(map[keyOf(file)].owner, 'ai');
 });
